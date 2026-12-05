@@ -86,12 +86,12 @@ function buildWhereClause(
 		const isInsensitive = mode === 'insensitive';
 		const connector_ = i === 0 ? '' : `${connector} `;
 
-		// NULL comparisons use IS NULL / IS NOT NULL
+		// NULL comparisons also match unset (NONE) fields
 		if (value === null) {
 			if (operator === 'ne') {
-				parts.push(`${connector_}${field} IS NOT NULL`);
+				parts.push(`${connector_}(${field} ?? NULL) IS NOT NULL`);
 			} else {
-				parts.push(`${connector_}${field} IS NULL`);
+				parts.push(`${connector_}(${field} ?? NULL) IS NULL`);
 			}
 			continue;
 		}
