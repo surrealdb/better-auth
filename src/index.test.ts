@@ -66,6 +66,8 @@ const db = new Surreal();
 await db.connect(SURREAL_URL);
 await authenticate(db);
 await db.use({ namespace: SURREAL_NS, database: SURREAL_DB });
+const { version } = await db.version();
+const serverMajor = Number(/(\d+)\./.exec(version)?.[1]);
 
 describe('SurrealDB Adapter', () => {
 	describe('schema helper functions', () => {
@@ -120,7 +122,7 @@ describe('SurrealDB Adapter', () => {
 			expect(schema?.code).toContain('SCHEMAFULL COMMENT');
 			// A required string field stays typed; better-auth marks role required.
 			expect(schema?.code).toMatch(
-				/DEFINE FIELD IF NOT EXISTS role ON TABLE member TYPE string MIGRATE EXISTING ROWS AS role_default USING "member";/,
+				/DEFINE FIELD IF NOT EXISTS role ON TABLE member TYPE string( MIGRATE EXISTING ROWS AS role_default USING "member")?;/,
 			);
 			// index: true fields get a non-unique index (member.userId references user).
 			expect(schema?.code).toMatch(
@@ -623,30 +625,43 @@ describe('SurrealDB Adapter', () => {
 			expect(code).not.toContain('SCHEMALESS');
 		});
 
-		it('backfills new required fields on populated tables', async () => {
-			const upgradeDb = new Surreal();
-			await upgradeDb.connect(SURREAL_URL);
-			await authenticate(upgradeDb);
-			await upgradeDb.use({ namespace: 'upgrade', database: 'upgrade' });
-			await upgradeDb.query(
-				`DEFINE TABLE team SCHEMAFULL;
-				DEFINE FIELD name ON TABLE team TYPE string;
-				DEFINE FIELD organizationId ON TABLE team TYPE string;
-				DEFINE FIELD createdAt ON TABLE team TYPE datetime;
-				CREATE team:old SET name = 'Old', organizationId = 'org', createdAt = time::now();`,
+		it.skipIf(serverMajor < 4)(
+			'backfills new required fields on populated tables',
+			async () => {
+				const upgradeDb = new Surreal();
+				await upgradeDb.connect(SURREAL_URL);
+				await authenticate(upgradeDb);
+				await upgradeDb.use({
+					namespace: 'upgrade',
+					database: 'upgrade',
+				});
+				await upgradeDb.query(
+					`DEFINE TABLE team SCHEMAFULL;
+					DEFINE FIELD name ON TABLE team TYPE string;
+					DEFINE FIELD organizationId ON TABLE team TYPE string;
+					DEFINE FIELD createdAt ON TABLE team TYPE datetime;
+					CREATE team:old SET name = 'Old', organizationId = 'org', createdAt = time::now();`,
+				);
+				const orgPlugin = organization({ teams: { enabled: true } });
+				// biome-ignore lint/suspicious/noExplicitAny: minimal options
+				const options = { plugins: [orgPlugin] } as any;
+				const schema = await surrealAdapter({ db: upgradeDb })(
+					options,
+				).createSchema?.(options, undefined);
+				await upgradeDb.query(schema?.code ?? '');
+				const [memberCount] = await upgradeDb.query<[number[]]>(
+					'SELECT VALUE memberCount FROM team:old',
+				);
+				await upgradeDb.close();
+				expect(memberCount).toEqual([0]);
+			},
+		);
+
+		it('emits MIGRATE EXISTING ROWS only on SurrealDB 4+', async () => {
+			const code = await generate({ db });
+			expect(code.includes('MIGRATE EXISTING ROWS')).toBe(
+				serverMajor >= 4,
 			);
-			const orgPlugin = organization({ teams: { enabled: true } });
-			// biome-ignore lint/suspicious/noExplicitAny: minimal options
-			const options = { plugins: [orgPlugin] } as any;
-			const schema = await surrealAdapter({ db: upgradeDb })(
-				options,
-			).createSchema?.(options, undefined);
-			await upgradeDb.query(schema?.code ?? '');
-			const [memberCount] = await upgradeDb.query<[number[]]>(
-				'SELECT VALUE memberCount FROM team:old',
-			);
-			await upgradeDb.close();
-			expect(memberCount).toEqual([0]);
 		});
 	});
 });
