@@ -565,7 +565,7 @@ describe('SurrealDB Adapter', () => {
 			const where = [{ field: 'key', value: 'counter' }];
 			await Promise.all(
 				adapters.flatMap((a) =>
-					Array.from({ length: 5 }, () =>
+					Array.from({ length: 20 }, () =>
 						a.incrementOne({
 							model: 'rateLimit',
 							where,
@@ -578,7 +578,7 @@ describe('SurrealDB Adapter', () => {
 				model: 'rateLimit',
 				where,
 			});
-			expect(row?.count).toBe(40);
+			expect(row?.count).toBe(160);
 		});
 	});
 

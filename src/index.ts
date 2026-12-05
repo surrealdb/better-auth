@@ -218,7 +218,8 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 		sql: string,
 		bindings: Record<string, unknown>,
 	): Promise<T[]> => {
-		const result = await activeDb.query<[T[]]>(sql, bindings);
+		// Every query sent here is one statement, so replaying it is safe.
+		const result = await activeDb.query<[T[]]>(sql, bindings).retry();
 		return result[0] ?? [];
 	};
 
@@ -501,10 +502,7 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 					model,
 				);
 				try {
-					await activeDb.query(
-						`DELETE ${tbl(model)} ${whereSql}`,
-						bindings,
-					);
+					await runQuery(`DELETE ${tbl(model)} ${whereSql}`, bindings);
 				} catch (err: unknown) {
 					if (!isTableNotFoundError(err)) throw err;
 				}
