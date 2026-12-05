@@ -697,6 +697,19 @@ describe('SurrealDB Adapter', () => {
 				),
 			).toBe(serverMajor < 4);
 		});
+
+		it('refuses to generate without a readable server version', async () => {
+			await expect(generate({ db: new Surreal() })).rejects.toThrow(
+				'needs a connected db',
+			);
+			const stub = {
+				version: async () => ({ version: 'custom' }),
+				// biome-ignore lint/suspicious/noExplicitAny: stub db
+			} as any;
+			await expect(generate({ db: stub })).rejects.toThrow(
+				'cannot read a SurrealDB major version from "custom"',
+			);
+		});
 	});
 });
 
