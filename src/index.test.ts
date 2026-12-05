@@ -8,7 +8,7 @@ import {
 	uuidTestSuite,
 } from '@better-auth/test-utils/adapter';
 import type { ChildProcess } from 'child_process';
-import { spawn } from 'child_process';
+import { execSync, spawn } from 'child_process';
 import { organization } from 'better-auth/plugins/organization';
 import { RecordId, Surreal } from 'surrealdb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -423,6 +423,34 @@ describe('SurrealDB Adapter', () => {
 				expect(r).toBe(false);
 			});
 		});
+	});
+
+	describe('build output', () => {
+		it('uses the app surrealdb so record ids stay distinct', async () => {
+			execSync('bun run build', { stdio: 'ignore' });
+			const built = await import('../dist/index.js');
+			const appDb = new Surreal();
+			await appDb.connect(SURREAL_URL);
+			await authenticate(appDb);
+			await appDb.use({ namespace: 'build_test', database: 'build_test' });
+			// biome-ignore lint/suspicious/noExplicitAny: minimal options
+			const adapter = built.surrealAdapter({ db: appDb })({} as any);
+			const ids = [];
+			for (const identifier of ['a', 'b']) {
+				const row = await adapter.create<{ id: string }>({
+					model: 'verification',
+					data: {
+						identifier,
+						value: 'state',
+						expiresAt: new Date(Date.now() + 60_000),
+					},
+				});
+				ids.push(row.id);
+			}
+			await appDb.close();
+			expect(ids[0]).not.toEqual(ids[1]);
+			expect(ids.every((id) => typeof id === 'string')).toBe(true);
+		}, 60_000);
 	});
 
 	describe('schema generation', () => {
