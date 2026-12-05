@@ -170,7 +170,7 @@ describe('SurrealDB Adapter', () => {
 				[team2Id, 'Blue Team'],
 			] as const) {
 				await fnDb.query(
-					`INSERT INTO team { id: $id, name: $name, organizationId: $oid, createdAt: time::now() }`,
+					`INSERT INTO team { id: $id, name: $name, organizationId: $oid, memberCount: 0, createdAt: time::now() }`,
 					{ id: new RecordId('team', tid), name, oid: orgId },
 				);
 			}
