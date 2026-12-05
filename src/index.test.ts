@@ -84,7 +84,10 @@ describe('SurrealDB Adapter', () => {
 		beforeAll(async () => {
 			await fnDb.connect(SURREAL_URL);
 			await authenticate(fnDb);
-			await fnDb.use({ namespace: 'fn_test', database: 'fn_test' });
+			await fnDb.use({
+				namespace: 'fn_test',
+				database: `run_${Date.now()}`,
+			});
 
 			const orgPlugin = organization({
 				teams: { enabled: true },
@@ -460,13 +463,15 @@ describe('SurrealDB Adapter', () => {
 		const options = { rateLimit: { storage: 'database' } } as any;
 		const conns: Surreal[] = [];
 		const adapters: ReturnType<ReturnType<typeof surrealAdapter>>[] = [];
+		// Unique keys would collide with rows left by an earlier run.
+		const runDb = `run_${Date.now()}`;
 
 		beforeAll(async () => {
 			for (let i = 0; i < 8; i++) {
 				const conn = new Surreal();
 				await conn.connect(SURREAL_URL);
 				await authenticate(conn);
-				await conn.use({ namespace: 'atomic', database: 'atomic' });
+				await conn.use({ namespace: 'atomic', database: runDb });
 				conns.push(conn);
 				adapters.push(surrealAdapter({ db: conn })(options));
 			}
@@ -629,7 +634,10 @@ describe('SurrealDB Adapter', () => {
 			const upgradeDb = new Surreal();
 			await upgradeDb.connect(SURREAL_URL);
 			await authenticate(upgradeDb);
-			await upgradeDb.use({ namespace: 'upgrade', database: 'upgrade' });
+			await upgradeDb.use({
+				namespace: 'upgrade',
+				database: `run_${Date.now()}`,
+			});
 			await upgradeDb.query(
 				`DEFINE TABLE team SCHEMAFULL;
 				DEFINE FIELD name ON TABLE team TYPE string;
