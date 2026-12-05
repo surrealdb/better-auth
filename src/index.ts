@@ -641,8 +641,8 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 					usePlural ? `${modelName}s` : modelName;
 				const toField = (tableKey: string, fieldKey: string) =>
 					tables[tableKey]?.fields?.[fieldKey]?.fieldName ?? fieldKey;
-				// MIGRATE EXISTING ROWS only parses on SurrealDB 4+, so leave
-				// it out when the server is older or cannot be reached.
+				// MIGRATE EXISTING ROWS only parses on SurrealDB 4+, so older
+				// or unreachable servers get a backfill UPDATE instead.
 				const serverMajor = await config.db
 					.version()
 					.then(({ version }) => Number(/(\d+)\./.exec(version)?.[1]))
@@ -677,17 +677,26 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 						const flexible = fieldTypeStr === 'json' ? ' FLEXIBLE' : '';
 						// SurrealDB 4 refuses a new required field on a table
 						// with rows unless the statement says how to fill them.
-						const backfill =
-							serverMajor >= 4 &&
+						// SurrealDB 3 accepts it but leaves those rows unset.
+						const fill =
 							field.required !== false &&
 							['string', 'number', 'boolean'].includes(
 								typeof field.defaultValue,
 							)
-								? ` MIGRATE EXISTING ROWS AS ${dbField}_default USING ${JSON.stringify(field.defaultValue)}`
+								? JSON.stringify(field.defaultValue)
+								: undefined;
+						const migrate =
+							fill && serverMajor >= 4
+								? ` MIGRATE EXISTING ROWS AS ${dbField}_default USING ${fill}`
 								: '';
 						lines.push(
-							`DEFINE FIELD IF NOT EXISTS ${dbField} ON TABLE ${tableName} TYPE ${surrealType}${flexible}${backfill};`,
+							`DEFINE FIELD IF NOT EXISTS ${dbField} ON TABLE ${tableName} TYPE ${surrealType}${flexible}${migrate};`,
 						);
+						if (fill && serverMajor < 4) {
+							lines.push(
+								`UPDATE ${tableName} SET ${dbField} = ${fill} WHERE ${dbField} IS NONE;`,
+							);
+						}
 						// A unique constraint is also an index, so only emit one.
 						if (field.unique) {
 							lines.push(

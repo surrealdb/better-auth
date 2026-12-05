@@ -625,43 +625,42 @@ describe('SurrealDB Adapter', () => {
 			expect(code).not.toContain('SCHEMALESS');
 		});
 
-		it.skipIf(serverMajor < 4)(
-			'backfills new required fields on populated tables',
-			async () => {
-				const upgradeDb = new Surreal();
-				await upgradeDb.connect(SURREAL_URL);
-				await authenticate(upgradeDb);
-				await upgradeDb.use({
-					namespace: 'upgrade',
-					database: 'upgrade',
-				});
-				await upgradeDb.query(
-					`DEFINE TABLE team SCHEMAFULL;
-					DEFINE FIELD name ON TABLE team TYPE string;
-					DEFINE FIELD organizationId ON TABLE team TYPE string;
-					DEFINE FIELD createdAt ON TABLE team TYPE datetime;
-					CREATE team:old SET name = 'Old', organizationId = 'org', createdAt = time::now();`,
-				);
-				const orgPlugin = organization({ teams: { enabled: true } });
-				// biome-ignore lint/suspicious/noExplicitAny: minimal options
-				const options = { plugins: [orgPlugin] } as any;
-				const schema = await surrealAdapter({ db: upgradeDb })(
-					options,
-				).createSchema?.(options, undefined);
-				await upgradeDb.query(schema?.code ?? '');
-				const [memberCount] = await upgradeDb.query<[number[]]>(
-					'SELECT VALUE memberCount FROM team:old',
-				);
-				await upgradeDb.close();
-				expect(memberCount).toEqual([0]);
-			},
-		);
+		it('backfills new required fields on populated tables', async () => {
+			const upgradeDb = new Surreal();
+			await upgradeDb.connect(SURREAL_URL);
+			await authenticate(upgradeDb);
+			await upgradeDb.use({ namespace: 'upgrade', database: 'upgrade' });
+			await upgradeDb.query(
+				`DEFINE TABLE team SCHEMAFULL;
+				DEFINE FIELD name ON TABLE team TYPE string;
+				DEFINE FIELD organizationId ON TABLE team TYPE string;
+				DEFINE FIELD createdAt ON TABLE team TYPE datetime;
+				CREATE team:old SET name = 'Old', organizationId = 'org', createdAt = time::now();`,
+			);
+			const orgPlugin = organization({ teams: { enabled: true } });
+			// biome-ignore lint/suspicious/noExplicitAny: minimal options
+			const options = { plugins: [orgPlugin] } as any;
+			const schema = await surrealAdapter({ db: upgradeDb })(
+				options,
+			).createSchema?.(options, undefined);
+			await upgradeDb.query(schema?.code ?? '');
+			const [memberCount] = await upgradeDb.query<[number[]]>(
+				'SELECT VALUE memberCount FROM team:old',
+			);
+			await upgradeDb.close();
+			expect(memberCount).toEqual([0]);
+		});
 
-		it('emits MIGRATE EXISTING ROWS only on SurrealDB 4+', async () => {
+		it('backfills with MIGRATE EXISTING ROWS on SurrealDB 4+ and UPDATE before', async () => {
 			const code = await generate({ db });
 			expect(code.includes('MIGRATE EXISTING ROWS')).toBe(
 				serverMajor >= 4,
 			);
+			expect(
+				code.includes(
+					'UPDATE user SET emailVerified = false WHERE emailVerified IS NONE;',
+				),
+			).toBe(serverMajor < 4);
 		});
 	});
 });
