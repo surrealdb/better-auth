@@ -540,6 +540,8 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 				model: string;
 				where: CleanedWhereClause[];
 			}): Promise<T | null> => {
+				// An empty filter would match an arbitrary row.
+				if (!where.length) return null;
 				const { sql: whereSql, bindings } = buildWhereClause(
 					where,
 					model,
@@ -569,6 +571,8 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 				increment: Record<string, number>;
 				set?: Record<string, unknown>;
 			}): Promise<T | null> => {
+				// An empty filter would match an arbitrary row.
+				if (!where.length) return null;
 				const { sql: whereSql, bindings } = buildWhereClause(
 					where,
 					model,

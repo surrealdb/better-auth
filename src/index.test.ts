@@ -585,6 +585,33 @@ describe('SurrealDB Adapter', () => {
 			});
 			expect(row?.count).toBe(160);
 		});
+
+		it('consumeOne consumes nothing with an empty where', async () => {
+			await verification('kept');
+			expect(
+				await adapters[0].consumeOne({
+					model: 'verification',
+					where: [],
+				}),
+			).toBeNull();
+			expect(
+				await adapters[0].count({
+					model: 'verification',
+					where: [{ field: 'identifier', value: 'kept' }],
+				}),
+			).toBe(1);
+		});
+
+		it('incrementOne changes nothing with an empty where', async () => {
+			await rateLimit('untouched');
+			expect(
+				await adapters[0].incrementOne({
+					model: 'rateLimit',
+					where: [],
+					increment: { count: 1 },
+				}),
+			).toBeNull();
+		});
 	});
 
 	describe('schema generation', () => {
