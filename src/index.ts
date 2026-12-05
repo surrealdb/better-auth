@@ -671,8 +671,17 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 						// need FLEXIBLE for SurrealDB to accept undeclared subfields
 						// on a SCHEMAFULL table. FLEXIBLE is specified after TYPE.
 						const flexible = fieldTypeStr === 'json' ? ' FLEXIBLE' : '';
+						// SurrealDB 4 refuses a new required field on a table
+						// with rows unless the statement says how to fill them.
+						const backfill =
+							field.required !== false &&
+							['string', 'number', 'boolean'].includes(
+								typeof field.defaultValue,
+							)
+								? ` MIGRATE EXISTING ROWS AS ${dbField}_default USING ${JSON.stringify(field.defaultValue)}`
+								: '';
 						lines.push(
-							`DEFINE FIELD IF NOT EXISTS ${dbField} ON TABLE ${tableName} TYPE ${surrealType}${flexible};`,
+							`DEFINE FIELD IF NOT EXISTS ${dbField} ON TABLE ${tableName} TYPE ${surrealType}${flexible}${backfill};`,
 						);
 						// A unique constraint is also an index, so only emit one.
 						if (field.unique) {
