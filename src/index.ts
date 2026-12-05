@@ -533,6 +533,77 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 				}
 			},
 
+			// The SELECT and the write run as one statement, so concurrent
+			// callers cannot both match the same row.
+			consumeOne: async <T>({
+				model,
+				where,
+			}: {
+				model: string;
+				where: CleanedWhereClause[];
+			}): Promise<T | null> => {
+				const { sql: whereSql, bindings } = buildWhereClause(
+					where,
+					model,
+				);
+				try {
+					const rows = await runQuery<SurrealRecord>(
+						`DELETE (SELECT VALUE id FROM ${tbl(model)} ${whereSql} LIMIT 1) RETURN BEFORE`,
+						bindings,
+					);
+					return rows.length
+						? (deserializeRecord(rows[0]) as T)
+						: null;
+				} catch (err) {
+					if (isTableNotFoundError(err)) return null;
+					throw err;
+				}
+			},
+
+			incrementOne: async <T>({
+				model,
+				where,
+				increment,
+				set,
+			}: {
+				model: string;
+				where: CleanedWhereClause[];
+				increment: Record<string, number>;
+				set?: Record<string, unknown>;
+			}): Promise<T | null> => {
+				const { sql: whereSql, bindings } = buildWhereClause(
+					where,
+					model,
+				);
+				const assignments: string[] = [];
+				for (const [field, delta] of Object.entries(increment)) {
+					const p = `pi${assignments.length}`;
+					bindings[p] = delta;
+					assignments.push(`${field} = (${field} ?? 0) + $${p}`);
+				}
+				for (const [field, value] of Object.entries(set ?? {})) {
+					if (value === undefined) continue;
+					const p = `pi${assignments.length}`;
+					bindings[p] = value;
+					assignments.push(`${field} = $${p}`);
+				}
+				const setSql = assignments.length
+					? `SET ${assignments.join(', ')}`
+					: '';
+				try {
+					const rows = await runQuery<SurrealRecord>(
+						`UPDATE (SELECT VALUE id FROM ${tbl(model)} ${whereSql} LIMIT 1) ${setSql} RETURN AFTER`,
+						bindings,
+					);
+					return rows.length
+						? (deserializeRecord(rows[0]) as T)
+						: null;
+				} catch (err) {
+					if (isTableNotFoundError(err)) return null;
+					throw err;
+				}
+			},
+
 			count: async ({
 				model,
 				where,

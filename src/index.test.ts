@@ -453,6 +453,133 @@ describe('SurrealDB Adapter', () => {
 		}, 60_000);
 	});
 
+	describe('atomic methods', () => {
+		// biome-ignore lint/suspicious/noExplicitAny: minimal options
+		const options = { rateLimit: { storage: 'database' } } as any;
+		const conns: Surreal[] = [];
+		const adapters: ReturnType<ReturnType<typeof surrealAdapter>>[] = [];
+
+		beforeAll(async () => {
+			for (let i = 0; i < 8; i++) {
+				const conn = new Surreal();
+				await conn.connect(SURREAL_URL);
+				await authenticate(conn);
+				await conn.use({ namespace: 'atomic', database: 'atomic' });
+				conns.push(conn);
+				adapters.push(surrealAdapter({ db: conn })(options));
+			}
+			const schema = await adapters[0].createSchema?.(options, undefined);
+			if (schema) await conns[0].query(schema.code);
+		});
+
+		afterAll(async () => {
+			await Promise.all(conns.map((c) => c.close()));
+		});
+
+		const verification = (identifier: string) =>
+			adapters[0].create<{
+				id: string;
+				identifier: string;
+				value: string;
+				expiresAt: Date;
+			}>({
+				model: 'verification',
+				data: {
+					identifier,
+					value: 'v',
+					expiresAt: new Date(Date.now() + 60_000),
+				},
+			});
+
+		it('consumeOne deletes one row of a non-unique match', async () => {
+			await verification('shared');
+			await verification('shared');
+			const where = [{ field: 'identifier', value: 'shared' }];
+			const first = await adapters[0].consumeOne<{ identifier: string }>({
+				model: 'verification',
+				where,
+			});
+			expect(first?.identifier).toBe('shared');
+			expect(
+				await adapters[0].count({ model: 'verification', where }),
+			).toBe(1);
+			expect(
+				await adapters[0].consumeOne({ model: 'verification', where }),
+			).not.toBeNull();
+			expect(
+				await adapters[0].consumeOne({ model: 'verification', where }),
+			).toBeNull();
+		});
+
+		it('consumeOne gives a row to exactly one concurrent caller', async () => {
+			const row = await verification('race');
+			const results = await Promise.all(
+				adapters.map((a) =>
+					a.consumeOne({
+						model: 'verification',
+						where: [{ field: 'id', value: row.id }],
+					}),
+				),
+			);
+			expect(results.filter((r) => r !== null)).toHaveLength(1);
+		});
+
+		const rateLimit = (key: string) =>
+			adapters[0].create({
+				model: 'rateLimit',
+				data: { key, count: 0, lastRequest: 1 },
+			});
+
+		it('incrementOne applies deltas and set while the guard holds', async () => {
+			await rateLimit('guarded');
+			const where = [
+				{ field: 'key', value: 'guarded' },
+				{ field: 'count', operator: 'lt' as const, value: 2 },
+			];
+			for (const expected of [1, 2]) {
+				const row = await adapters[0].incrementOne<{
+					count: number;
+					lastRequest: number;
+				}>({
+					model: 'rateLimit',
+					where,
+					increment: { count: 1 },
+					set: { lastRequest: expected * 10 },
+				});
+				expect(row?.count).toBe(expected);
+				expect(row?.lastRequest).toBe(expected * 10);
+			}
+			expect(
+				await adapters[0].incrementOne({
+					model: 'rateLimit',
+					where,
+					increment: { count: 1 },
+				}),
+			).toBeNull();
+		});
+
+		it('incrementOne loses no concurrent increments', async () => {
+			await rateLimit('counter');
+			const where = [{ field: 'key', value: 'counter' }];
+			await Promise.all(
+				adapters.flatMap((a) =>
+					Array.from({ length: 5 }, () =>
+						a.incrementOne({
+							model: 'rateLimit',
+							where,
+							increment: { count: 1 },
+						}),
+					),
+				),
+			);
+			const row = await adapters[0].findOne<{ count: number }>({
+				model: 'rateLimit',
+				where,
+			});
+			expect(row?.count).toBe(40);
+		});
+	});
+
 	describe('schema generation', () => {
 		// biome-ignore lint/suspicious/noExplicitAny: minimal options for schema discovery
 		const fakeOptions = { plugins: [] } as any;
