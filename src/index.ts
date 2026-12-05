@@ -186,7 +186,7 @@ function baseSurrealType(type: string): string {
 		case 'date':
 			return 'datetime';
 		case 'json':
-			return 'object';
+			return 'object | array';
 		case 'string[]':
 			return 'array<string>';
 		case 'number[]':
