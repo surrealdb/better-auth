@@ -4,8 +4,9 @@ A [BetterAuth](https://better-auth.com) database adapter for [SurrealDB](https:/
 
 ## Prerequisites
 
-- SurrealDB 3.1+
-- BetterAuth 1.6.x
+- SurrealDB 4.0+
+- BetterAuth 1.8+ (currently `1.8.0-beta`)
+- SurrealDB JavaScript SDK 2.2+
 - Node.js 18+ or Bun 1.x
 
 ## Installation
@@ -98,7 +99,7 @@ surreal import --conn http://localhost:8000 \
     schema.surql
 ```
 
-The generated schema uses `SCHEMAFULL` tables by default. Each field is typed from the BetterAuth schema: required fields take a concrete type (`string`, `datetime`, `bool`, and so on), optional fields use `option<T | null>` so they accept a typed value, a stored `NULL`, or a missing value, and object fields are marked `FLEXIBLE` so they hold arbitrary keys. `DEFINE INDEX` statements are emitted for unique fields and for fields BetterAuth marks as indexed. Every statement uses `IF NOT EXISTS`, so the file is safe to reapply.
+The generated schema uses `SCHEMAFULL` tables by default. Each field is typed from the BetterAuth schema: required fields take a concrete type (`string`, `datetime`, `bool`, and so on), optional fields use `option<T | null>` so they accept a typed value, a stored `NULL`, or a missing value, and JSON fields accept objects or arrays and are marked `FLEXIBLE` so they hold arbitrary keys. Required fields with a static default (such as `team.memberCount`) carry a `MIGRATE EXISTING ROWS` clause, so adding them to a table that already has rows fills those rows with the default instead of failing. `DEFINE INDEX` statements are emitted for unique fields and for fields BetterAuth marks as indexed. Every statement uses `IF NOT EXISTS`, so the file is safe to reapply.
 
 If your app adds many dynamic plugin fields and you do not want to regenerate the schema each time, set `schemaMode: 'schemaless'`. Known fields stay typed and indexed, and writes to undeclared fields are accepted.
 
