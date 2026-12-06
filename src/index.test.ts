@@ -588,22 +588,28 @@ describe('SurrealDB Adapter', () => {
 
 		it('consumeOne consumes nothing with an empty where', async () => {
 			await verification('kept');
+			const count = () => adapters[0].count({ model: 'verification' });
+			const before = await count();
 			expect(
 				await adapters[0].consumeOne({
 					model: 'verification',
 					where: [],
 				}),
 			).toBeNull();
-			expect(
-				await adapters[0].count({
-					model: 'verification',
-					where: [{ field: 'identifier', value: 'kept' }],
-				}),
-			).toBe(1);
+			expect(await count()).toBe(before);
 		});
 
 		it('incrementOne changes nothing with an empty where', async () => {
 			await rateLimit('untouched');
+			const rows = () =>
+				adapters[0].findMany<{ key: string; count: number }>({
+					model: 'rateLimit',
+					sortBy: { field: 'key', direction: 'asc' },
+				});
+			const before = await rows();
+			expect(before).toContainEqual(
+				expect.objectContaining({ key: 'untouched', count: 0 }),
+			);
 			expect(
 				await adapters[0].incrementOne({
 					model: 'rateLimit',
@@ -611,6 +617,7 @@ describe('SurrealDB Adapter', () => {
 					increment: { count: 1 },
 				}),
 			).toBeNull();
+			expect(await rows()).toEqual(before);
 		});
 	});
 
