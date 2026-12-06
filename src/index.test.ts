@@ -705,9 +705,21 @@ describe('SurrealDB Adapter', () => {
 			).toBe(serverMajor < 4);
 		});
 
+		it('targets surrealVersion without asking the server', async () => {
+			const offline = new Surreal();
+			const v3 = await generate({ db: offline, surrealVersion: 3 });
+			expect(v3).toContain(
+				'UPDATE user SET emailVerified = false WHERE emailVerified IS NONE;',
+			);
+			expect(v3).not.toContain('MIGRATE EXISTING ROWS');
+			const v4 = await generate({ db: offline, surrealVersion: 4 });
+			expect(v4).toContain('MIGRATE EXISTING ROWS');
+			expect(v4).not.toContain('IS NONE;');
+		});
+
 		it('refuses to generate without a readable server version', async () => {
 			await expect(generate({ db: new Surreal() })).rejects.toThrow(
-				'needs a connected db',
+				'cannot read the server version',
 			);
 			const stub = {
 				version: async () => ({ version: 'custom' }),

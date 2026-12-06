@@ -48,6 +48,7 @@ BetterAuth manages all table operations through the adapter.
 | `db` | `Surreal` | required | A connected SurrealDB client instance |
 | `usePlural` | `boolean` | `false` | Use plural table names (`users` instead of `user`) |
 | `schemaMode` | `'schemafull' \| 'schemaless'` | `'schemafull'` | Table mode used by generated schema. `schemaless` keeps known fields typed and indexed while accepting writes to undeclared fields |
+| `surrealVersion` | `3 \| 4` | read from the server | SurrealDB major version the generated schema targets. Set it to generate the schema without a server |
 
 ```typescript
 surrealAdapter({
@@ -99,7 +100,7 @@ surreal import --conn http://localhost:8000 \
     schema.surql
 ```
 
-The generated schema uses `SCHEMAFULL` tables by default. Each field is typed from the BetterAuth schema: required fields take a concrete type (`string`, `datetime`, `bool`, and so on), optional fields use `option<T | null>` so they accept a typed value, a stored `NULL`, or a missing value, and JSON fields accept objects or arrays and are marked `FLEXIBLE` so they hold arbitrary keys. Required fields with a static default (such as `team.memberCount`) are backfilled when they are added to a table that already has rows. On SurrealDB 4 this is a `MIGRATE EXISTING ROWS` clause. On SurrealDB 3 it is an `UPDATE … WHERE field IS NONE` after the field definition, which scans the table each time the file is applied. The generator reads the version of the server the adapter's `db` is connected to, and fails if it cannot, so generate the schema against the server you will apply it to. `DEFINE INDEX` statements are emitted for unique fields and for fields BetterAuth marks as indexed. Every statement uses `IF NOT EXISTS`, so the file is safe to reapply.
+The generated schema uses `SCHEMAFULL` tables by default. Each field is typed from the BetterAuth schema: required fields take a concrete type (`string`, `datetime`, `bool`, and so on), optional fields use `option<T | null>` so they accept a typed value, a stored `NULL`, or a missing value, and JSON fields accept objects or arrays and are marked `FLEXIBLE` so they hold arbitrary keys. Required fields with a static default (such as `team.memberCount`) are backfilled when they are added to a table that already has rows. On SurrealDB 4 this is a `MIGRATE EXISTING ROWS` clause. On SurrealDB 3 it is an `UPDATE … WHERE field IS NONE` after the field definition, which scans the table each time the file is applied. The generator reads the major version from the server the adapter's `db` is connected to, and fails if it cannot. To generate without a server, set `surrealVersion` to the major version you will apply the file to. `DEFINE INDEX` statements are emitted for unique fields and for fields BetterAuth marks as indexed. Every statement uses `IF NOT EXISTS`, so the file is safe to reapply.
 
 If your app adds many dynamic plugin fields and you do not want to regenerate the schema each time, set `schemaMode: 'schemaless'`. Known fields stay typed and indexed, and writes to undeclared fields are accepted.
 

@@ -27,6 +27,12 @@ export interface SurrealDBAdapterConfig {
 	 *   plugin fields and does not want to regenerate the schema each time.
 	 */
 	schemaMode?: 'schemafull' | 'schemaless';
+	/**
+	 * SurrealDB major version the generated schema targets. When unset,
+	 * schema generation reads it from the server `db` is connected to.
+	 * Set it to generate the schema without a server.
+	 */
+	surrealVersion?: 3 | 4;
 }
 
 type SurrealRecord = Record<string, unknown>;
@@ -647,20 +653,23 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 					tables[tableKey]?.fields?.[fieldKey]?.fieldName ?? fieldKey;
 				// SurrealDB 4 backfills with MIGRATE EXISTING ROWS, which SurrealDB 3
 				// cannot parse, so the generator must know which one it targets.
-				let version: string;
-				try {
-					({ version } = await config.db.version());
-				} catch (cause) {
-					throw new Error(
-						'createSchema needs a connected db to read the SurrealDB version',
-						{ cause },
-					);
-				}
-				const serverMajor = Number(/(\d+)\./.exec(version)?.[1]);
+				let serverMajor: number | undefined = config.surrealVersion;
 				if (!serverMajor) {
-					throw new Error(
-						`createSchema cannot read a SurrealDB major version from "${version}"`,
-					);
+					let version: string;
+					try {
+						({ version } = await config.db.version());
+					} catch (cause) {
+						throw new Error(
+							'createSchema cannot read the server version. Connect the db or set surrealVersion.',
+							{ cause },
+						);
+					}
+					serverMajor = Number(/(\d+)\./.exec(version)?.[1]);
+					if (!serverMajor) {
+						throw new Error(
+							`createSchema cannot read a SurrealDB major version from "${version}". Set surrealVersion.`,
+						);
+					}
 				}
 
 				const lines: string[] = [
