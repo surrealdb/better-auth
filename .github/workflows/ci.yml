@@ -8,10 +8,25 @@ on:
 
 jobs:
   test:
-    name: Test
+    name: Test (SurrealDB ${{ matrix.surrealdb }}, ${{ matrix.storage }}, better-auth ${{ matrix.better-auth }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        surrealdb: ["v3.3.0", "v4.0.2"]
+        storage: ["memory", "surrealkv"]
+        better-auth: ["locked"]
+        include:
+          - surrealdb: "v4.0.2"
+            storage: "surrealkv"
+            better-auth: "1.7.29"
+          # 1.4 predates @better-auth/test-utils, so it runs its own suite.
+          - surrealdb: "v4.0.2"
+            storage: "surrealkv"
+            better-auth: "1.4.0"
+            legacy: true
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
@@ -26,10 +41,12 @@ jobs:
       - name: Start SurrealDB
         run: |
           docker run -d --name surrealdb \
+            --user root \
             -p 4321:8000 \
             -e SURREAL_CAPS_ALLOW_EXPERIMENTAL='*' \
-            surrealdb/surrealdb:v3.1.4 \
-            start --user root --pass root --bind 0.0.0.0:8000 memory
+            surrealdb/surrealdb:${{ matrix.surrealdb }} \
+            start --user root --pass root --bind 0.0.0.0:8000 \
+            ${{ matrix.storage == 'surrealkv' && 'surrealkv:///data/db' || 'memory' }}
           timeout 30 sh -c 'until curl -sf http://localhost:4321/health; do sleep 1; done'
           docker logs surrealdb
 
@@ -39,9 +56,21 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - name: Install better-auth ${{ matrix.better-auth }}
+        if: matrix.better-auth != 'locked'
+        run: |
+          npm pkg set devDependencies.better-auth=${{ matrix.better-auth }}
+          if [ "${{ matrix.legacy }}" = "true" ]; then
+            npm pkg delete "devDependencies.@better-auth/test-utils"
+          else
+            npm pkg set "devDependencies.@better-auth/test-utils=${{ matrix.better-auth }}"
+          fi
+          bun install
+          test "$(node -p "require('./node_modules/better-auth/package.json').version")" = "${{ matrix.better-auth }}"
+
       - name: Test
         timeout-minutes: 5
-        run: npx vitest run --reporter=verbose
+        run: npx vitest run --reporter=verbose ${{ matrix.legacy && 'src/legacy.test.ts' || '' }}
         env:
           SURREAL_URL: ws://127.0.0.1:4321
           SURREAL_USER: root

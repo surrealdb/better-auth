@@ -27,6 +27,12 @@ export interface SurrealDBAdapterConfig {
 	 *   plugin fields and does not want to regenerate the schema each time.
 	 */
 	schemaMode?: 'schemafull' | 'schemaless';
+	/**
+	 * SurrealDB major version the generated schema targets. When unset,
+	 * schema generation reads it from the server `db` is connected to.
+	 * Set it to generate the schema without a server.
+	 */
+	surrealVersion?: 3 | 4;
 }
 
 type SurrealRecord = Record<string, unknown>;
@@ -86,12 +92,12 @@ function buildWhereClause(
 		const isInsensitive = mode === 'insensitive';
 		const connector_ = i === 0 ? '' : `${connector} `;
 
-		// NULL comparisons use IS NULL / IS NOT NULL
+		// NULL comparisons also match unset (NONE) fields
 		if (value === null) {
 			if (operator === 'ne') {
-				parts.push(`${connector_}${field} IS NOT NULL`);
+				parts.push(`${connector_}(${field} ?? NULL) IS NOT NULL`);
 			} else {
-				parts.push(`${connector_}${field} IS NULL`);
+				parts.push(`${connector_}(${field} ?? NULL) IS NULL`);
 			}
 			continue;
 		}
@@ -186,7 +192,7 @@ function baseSurrealType(type: string): string {
 		case 'date':
 			return 'datetime';
 		case 'json':
-			return 'object';
+			return 'object | array';
 		case 'string[]':
 			return 'array<string>';
 		case 'number[]':
@@ -218,7 +224,8 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 		sql: string,
 		bindings: Record<string, unknown>,
 	): Promise<T[]> => {
-		const result = await activeDb.query<[T[]]>(sql, bindings);
+		// Every query sent here is one statement, so replaying it is safe.
+		const result = await activeDb.query<[T[]]>(sql, bindings).retry();
 		return result[0] ?? [];
 	};
 
@@ -501,10 +508,7 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 					model,
 				);
 				try {
-					await activeDb.query(
-						`DELETE ${tbl(model)} ${whereSql}`,
-						bindings,
-					);
+					await runQuery(`DELETE ${tbl(model)} ${whereSql}`, bindings);
 				} catch (err: unknown) {
 					if (!isTableNotFoundError(err)) throw err;
 				}
@@ -529,6 +533,81 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 					return rows.length;
 				} catch (err: unknown) {
 					if (isTableNotFoundError(err)) return 0;
+					throw err;
+				}
+			},
+
+			// The SELECT and the write run as one statement, so concurrent
+			// callers cannot both match the same row.
+			consumeOne: async <T>({
+				model,
+				where,
+			}: {
+				model: string;
+				where: CleanedWhereClause[];
+			}): Promise<T | null> => {
+				// An empty filter would match an arbitrary row.
+				if (!where.length) return null;
+				const { sql: whereSql, bindings } = buildWhereClause(
+					where,
+					model,
+				);
+				try {
+					const rows = await runQuery<SurrealRecord>(
+						`DELETE (SELECT VALUE id FROM ${tbl(model)} ${whereSql} LIMIT 1) RETURN BEFORE`,
+						bindings,
+					);
+					return rows.length
+						? (deserializeRecord(rows[0]) as T)
+						: null;
+				} catch (err) {
+					if (isTableNotFoundError(err)) return null;
+					throw err;
+				}
+			},
+
+			incrementOne: async <T>({
+				model,
+				where,
+				increment,
+				set,
+			}: {
+				model: string;
+				where: CleanedWhereClause[];
+				increment: Record<string, number>;
+				set?: Record<string, unknown>;
+			}): Promise<T | null> => {
+				// An empty filter would match an arbitrary row.
+				if (!where.length) return null;
+				const { sql: whereSql, bindings } = buildWhereClause(
+					where,
+					model,
+				);
+				const assignments: string[] = [];
+				for (const [field, delta] of Object.entries(increment)) {
+					const p = `pi${assignments.length}`;
+					bindings[p] = delta;
+					assignments.push(`${field} = (${field} ?? 0) + $${p}`);
+				}
+				for (const [field, value] of Object.entries(set ?? {})) {
+					if (value === undefined) continue;
+					const p = `pi${assignments.length}`;
+					bindings[p] = value;
+					assignments.push(`${field} = $${p}`);
+				}
+				const setSql = assignments.length
+					? `SET ${assignments.join(', ')}`
+					: '';
+				try {
+					const rows = await runQuery<SurrealRecord>(
+						`UPDATE (SELECT VALUE id FROM ${tbl(model)} ${whereSql} LIMIT 1) ${setSql} RETURN AFTER`,
+						bindings,
+					);
+					return rows.length
+						? (deserializeRecord(rows[0]) as T)
+						: null;
+				} catch (err) {
+					if (isTableNotFoundError(err)) return null;
 					throw err;
 				}
 			},
@@ -572,6 +651,26 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 					usePlural ? `${modelName}s` : modelName;
 				const toField = (tableKey: string, fieldKey: string) =>
 					tables[tableKey]?.fields?.[fieldKey]?.fieldName ?? fieldKey;
+				// SurrealDB 4 backfills with MIGRATE EXISTING ROWS, which SurrealDB 3
+				// cannot parse, so the generator must know which one it targets.
+				let serverMajor: number | undefined = config.surrealVersion;
+				if (!serverMajor) {
+					let version: string;
+					try {
+						({ version } = await config.db.version());
+					} catch (cause) {
+						throw new Error(
+							'createSchema cannot read the server version. Connect the db or set surrealVersion.',
+							{ cause },
+						);
+					}
+					serverMajor = Number(/(\d+)\./.exec(version)?.[1]);
+					if (!serverMajor) {
+						throw new Error(
+							`createSchema cannot read a SurrealDB major version from "${version}". Set surrealVersion.`,
+						);
+					}
+				}
 
 				const lines: string[] = [
 					'-- Generated by @surrealdb/better-auth',
@@ -600,9 +699,28 @@ export const surrealAdapter = (config: SurrealDBAdapterConfig) => {
 						// need FLEXIBLE for SurrealDB to accept undeclared subfields
 						// on a SCHEMAFULL table. FLEXIBLE is specified after TYPE.
 						const flexible = fieldTypeStr === 'json' ? ' FLEXIBLE' : '';
+						// SurrealDB 4 refuses a new required field on a table
+						// with rows unless the statement says how to fill them.
+						// SurrealDB 3 accepts it but leaves those rows unset.
+						const fill =
+							field.required !== false &&
+							['string', 'number', 'boolean'].includes(
+								typeof field.defaultValue,
+							)
+								? JSON.stringify(field.defaultValue)
+								: undefined;
+						const migrate =
+							fill && serverMajor >= 4
+								? ` MIGRATE EXISTING ROWS AS ${dbField}_default USING ${fill}`
+								: '';
 						lines.push(
-							`DEFINE FIELD IF NOT EXISTS ${dbField} ON TABLE ${tableName} TYPE ${surrealType}${flexible};`,
+							`DEFINE FIELD IF NOT EXISTS ${dbField} ON TABLE ${tableName} TYPE ${surrealType}${flexible}${migrate};`,
 						);
+						if (fill && serverMajor < 4) {
+							lines.push(
+								`UPDATE ${tableName} SET ${dbField} = ${fill} WHERE ${dbField} IS NONE;`,
+							);
+						}
 						// A unique constraint is also an index, so only emit one.
 						if (field.unique) {
 							lines.push(
