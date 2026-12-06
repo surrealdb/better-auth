@@ -15,7 +15,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { surrealAdapter } from './index';
 
 const SURREAL_URL = process.env.SURREAL_URL ?? 'ws://127.0.0.1:4321';
-const SURREAL_NS = 'test';
+// Each run gets its own namespace, removed in onFinish, so no run sees
+// the rows or definitions of another.
+const SURREAL_NS = `run_${Date.now()}`;
 const SURREAL_DB = 'test';
 
 async function waitForReady(url: string, timeoutMs = 10_000): Promise<void> {
@@ -84,10 +86,7 @@ describe('SurrealDB Adapter', () => {
 		beforeAll(async () => {
 			await fnDb.connect(SURREAL_URL);
 			await authenticate(fnDb);
-			await fnDb.use({
-				namespace: 'fn_test',
-				database: `run_${Date.now()}`,
-			});
+			await fnDb.use({ namespace: SURREAL_NS, database: 'fn_test' });
 
 			const orgPlugin = organization({
 				teams: { enabled: true },
@@ -437,7 +436,7 @@ describe('SurrealDB Adapter', () => {
 			const appDb = new Surreal();
 			await appDb.connect(SURREAL_URL);
 			await authenticate(appDb);
-			await appDb.use({ namespace: 'build_test', database: 'build_test' });
+			await appDb.use({ namespace: SURREAL_NS, database: 'build_test' });
 			// biome-ignore lint/suspicious/noExplicitAny: minimal options
 			const adapter = built.surrealAdapter({ db: appDb })({} as any);
 			const ids = [];
@@ -463,15 +462,13 @@ describe('SurrealDB Adapter', () => {
 		const options = { rateLimit: { storage: 'database' } } as any;
 		const conns: Surreal[] = [];
 		const adapters: ReturnType<ReturnType<typeof surrealAdapter>>[] = [];
-		// Unique keys would collide with rows left by an earlier run.
-		const runDb = `run_${Date.now()}`;
 
 		beforeAll(async () => {
 			for (let i = 0; i < 8; i++) {
 				const conn = new Surreal();
 				await conn.connect(SURREAL_URL);
 				await authenticate(conn);
-				await conn.use({ namespace: 'atomic', database: runDb });
+				await conn.use({ namespace: SURREAL_NS, database: 'atomic' });
 				conns.push(conn);
 				adapters.push(surrealAdapter({ db: conn })(options));
 			}
@@ -668,10 +665,7 @@ describe('SurrealDB Adapter', () => {
 			const upgradeDb = new Surreal();
 			await upgradeDb.connect(SURREAL_URL);
 			await authenticate(upgradeDb);
-			await upgradeDb.use({
-				namespace: 'upgrade',
-				database: `run_${Date.now()}`,
-			});
+			await upgradeDb.use({ namespace: SURREAL_NS, database: 'upgrade' });
 			await upgradeDb.query(
 				`DEFINE TABLE team SCHEMAFULL;
 				DEFINE FIELD name ON TABLE team TYPE string;
@@ -768,6 +762,7 @@ const { execute } = await testAdapter({
 		authFlowTestSuite(),
 	],
 	onFinish: async () => {
+		await db.query(`REMOVE NAMESPACE IF EXISTS ${SURREAL_NS}`);
 		await db.close();
 		server?.kill('SIGTERM');
 	},

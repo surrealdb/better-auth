@@ -21,8 +21,12 @@ describe('better-auth 1.4 adapter suite', async () => {
 		});
 	}
 	// The suite counts rows, so each run needs an empty database.
-	await db.use({ namespace: 'legacy', database: `run_${Date.now()}` });
-	afterAll(() => db.close());
+	const database = `run_${Date.now()}`;
+	await db.use({ namespace: 'legacy', database });
+	afterAll(async () => {
+		await db.query(`REMOVE DATABASE IF EXISTS ${database}`);
+		await db.close();
+	});
 	await legacy.runAdapterTest({
 		getAdapter: async (options = {}) => surrealAdapter({ db })(options),
 	});
